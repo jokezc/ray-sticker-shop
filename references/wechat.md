@@ -1,20 +1,20 @@
 # 上架微信
 
-规范以[官方页面](https://sticker.weixin.qq.com/cgi-bin/mmemoticon-bin/readtemplate?t=guide/index.html#/makingSpecifications)为准，平台会更新。下面是 2026-11-05 核对的版本。
+规范以[官方页面](https://sticker.weixin.qq.com/cgi-bin/mmemoticon-bin/readtemplate?t=guide/index.html#/makingSpecifications)为准，平台会更新。下面是 2026-11-14 核对的版本。
 
 ## 步骤
 
 1. 打开 sticker.weixin.qq.com 注册。目前只支持中国大陆身份的个人和企业。
 2. 填艺术家资料，审核通过才能开赞赏。个人号要绑微信号。
 3. 提交作品 → 表情专辑，按 `submit/` 的文件名上传，文案照 `上架文案.md` 填。
-4. 勾选赞赏，上传引导语、引导图、致谢图。
+4. 需要赞赏且具备资格时再勾选，上传引导语、引导图、致谢图。
 5. 排队审核，通常 5 个工作日内反馈。被驳回就按意见改，改完再提交。不改直接重交算重复投稿。
 
 ## 规格
 
 | 素材 | 数量 | 格式 | 尺寸 | 大小 |
 |---|---|---|---|---|
-| 表情图 | 8～24 | GIF | 240×240 | ≤500KB |
+| 表情图 | 8～24 | 静态PNG/JPG/GIF或动态GIF | 240×240 | ≤500KB |
 | 详情页横幅 | 1 | PNG/JPG | 750×400 | ≤500KB |
 | 封面图 | 1 | PNG，透明底 | 240×240 | ≤500KB |
 | 聊天面板图标 | 1 | PNG，透明底 | 50×50 | ≤100KB |

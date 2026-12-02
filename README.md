@@ -1,5 +1,7 @@
 # 表情包工坊 ray-sticker-shop
 
+> 本项目2026-11-14维护版已支持透明静态PNG与动态GIF，采用plan/prompts/build/check/release流程。完整操作以[SKILL.md](SKILL.md)和[workflow.md](references/workflow.md)为准。下方为上游历史说明，固定模型、费用与速度不作为本地承诺；已确认IP需引用正式锚图，自动检查不能保证形象完全一致。
+
 一张照片或角色图，生成一整套形象一致的动态表情包，并打包成微信表情开放平台要的全部素材。
 
 ChatGPT 现在能直接做 GIF，但一张一张做，形象容易跑，尺寸也不是微信要的。这个 skill 把剩下的事都做了：

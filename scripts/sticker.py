@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""定制表情包流水线：参考图 → 16 帧精灵图 → 240×240 GIF → 微信投稿素材包。
+"""表情包流水线：正式IP → 透明PNG/真实动画GIF → 配套素材 → 检查 → 交付。
 
 用法见 SKILL.md。依赖 Python 3.9+ 和 Pillow。
 """
@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
+import html
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageOps, ImageStat
@@ -32,21 +33,29 @@ BANNED = ["微信", "wechat", "腾讯", "官方", "认证", "正版"]
 # ---------- 生成 ----------
 
 def _prompt_sheet(pack, s):
+    from release_pipeline import prompt
+    if pack.get("type", "static") == "static":
+        return prompt(pack, s)
+    return _dynamic_prompt(pack, s)
+
+
+def _dynamic_prompt(pack, s):
     style = pack.get("style", "").strip()
     caption = (s.get("caption") or "").strip()
     cap = (
         f'Add one big bold hand-lettered caption at the bottom of every cell, identical in every frame, reading exactly: "{caption}". '
-        "Give the caption and the character a clean thick white sticker outline. No other text."
+        "No white outline unless explicitly requested. No other text."
         if caption
-        else "No text anywhere. Give the character a clean thick white sticker outline."
+        else "No text anywhere. No white outline unless explicitly requested."
     )
     return (
         "Use the character in the input image exactly: same face, body shape, colors, clothing and line style. "
         + (f"Style notes: {style}. " if style else "")
         + "Draw a 4x4 animation sprite sheet of one short looping chat-sticker animation: 16 equal square cells, "
         "read left to right, top to bottom, each cell is the next frame. "
-        "No grid lines, no borders, no cell numbers, fully transparent background. "
-        "Same character size and same ground position in every cell, keep everything fully inside its cell with margin. "
+        "No grid lines, no borders, no cell numbers. "
+        + ("Actual transparent background. " if pack.get("background", "transparent") == "transparent" else "Opaque white background. ")
+        + "Same character size and same ground position in every cell, keep everything fully inside its cell with margin. "
         "Exaggerated, readable facial expression at small size. All shapes solid and crisp: no motion blur, no dust clouds, no semi-transparent effects. The last frame must flow smoothly back to the first. "
         f"Action: {s['action']}. {cap}"
     )
@@ -126,7 +135,9 @@ def _edit(image_path, prompt, size, background, model, quality, log_path):
 
 def load_pack(pack_dir):
     p = Path(pack_dir)
-    pack = json.loads((p / "pack.json").read_text())
+    pack = json.loads((p / "pack.json").read_text(encoding="utf-8-sig"))
+    pack.setdefault("type", "static")
+    pack.setdefault("background", "transparent")
     return p, pack
 
 
@@ -140,7 +151,7 @@ def cmd_character(a):
         "fully transparent background, no text, no border."
     )
     log = out.parent / "costs.jsonl"
-    out.write_bytes(_edit(a.photo, prompt, "1024x1024", "transparent", a.model, a.quality, log))
+    _generate_logged(out, a.photo, prompt, "1024x1024", "transparent", a.model, a.quality, log)
     print("角色图：", out)
 
 
@@ -148,8 +159,21 @@ def _gen_one(job):
     target, ref, prompt, size, bg, model, quality, log = job
     if target.exists():
         return f"跳过（已有）{target.name}"
-    target.write_bytes(_edit(ref, prompt, size, bg, model, quality, log))
+    _generate_logged(target, ref, prompt, size, bg, model, quality, log)
     return f"完成 {target.name}"
+
+
+def _generate_logged(target, ref, prompt, size, bg, model, quality, log):
+    from generation_log import append
+    data = dict(prompt=prompt, tool="images/edits API", model=model,
+                references=[str(ref)], parameters=dict(size=size, background=bg, quality=quality),
+                intended_output=str(target), operation="generate")
+    try:
+        target.write_bytes(_edit(ref, prompt, size, bg, model, quality, log))
+    except Exception as exc:
+        append(log.parent, dict(data, status="failed", outputs=[], notes=str(exc)))
+        raise
+    append(log.parent, dict(data, status="succeeded", outputs=[str(target)]))
 
 
 def _jobs(p, pack, model, quality, with_assets, redo=None):
@@ -157,16 +181,21 @@ def _jobs(p, pack, model, quality, with_assets, redo=None):
     if not ref.exists():
         sys.exit(f"找不到角色图 {ref}")
     log = p / "costs.jsonl"
-    (p / "sheets").mkdir(exist_ok=True)
+    static = pack["type"] == "static"
+    (p / ("static_raw" if static else "sheets")).mkdir(exist_ok=True)
     (p / "assets_raw").mkdir(exist_ok=True)
     jobs = []
     for i, s in enumerate(pack["stickers"], 1):
-        t = p / "sheets" / f"{i:02d}.png"
+        if not static and s.get("source") == "gif":
+            continue
+        t = p / ("static_raw" if static else "sheets") / f"{i:02d}.png"
         if redo and i in redo and t.exists():
-            t.unlink()
-        jobs.append((t, ref, _prompt_sheet(pack, s), SHEET, "transparent", model, quality, log))
+            t.replace(t.with_name(t.stem + f".previous-{time.time_ns()}.png"))
+        jobs.append((t, ref, _prompt_sheet(pack, s), "1024x1024" if static else SHEET, pack["background"], model, quality, log))
     if with_assets:
         for name, (size, bg, prompt) in ASSET_PROMPTS.items():
+            if name.startswith("reward_") and not pack.get("reward_enabled", False):
+                continue
             jobs.append((p / "assets_raw" / f"{name}.png", ref, prompt, size, bg, model, quality, log))
     return jobs
 
@@ -176,7 +205,7 @@ def cmd_gen(a):
     redo = {int(x) for x in a.redo.split(",")} if a.redo else None
     jobs = _jobs(p, pack, a.model, a.quality, not a.no_assets, redo)
     todo = [j for j in jobs if not j[0].exists()]
-    print(f"要生成 {len(todo)} 张，按官方单价约 ${len(todo) * 0.052:.2f}（重抽另算）")
+    print(f"要生成 {len(todo)} 张，费用依实际模型与用量，不作固定报价。")
     if a.dry_run:
         return
     errors = []
@@ -189,6 +218,7 @@ def cmd_gen(a):
                 print(f"失败 {j[0].name}: {e}", flush=True)
     if errors:
         print("失败的可以直接重跑 gen，只补缺的：", ", ".join(errors))
+        sys.exit(1)
     print(f"本目录累计花费约 ${total_cost(p):.2f}")
 
 
@@ -203,8 +233,14 @@ def cmd_prompts(a):
     """没有 API key 时：打印提示词，用户在 ChatGPT/Codex 出图后放进 sheets/。"""
     p, pack = load_pack(a.pack)
     for i, s in enumerate(pack["stickers"], 1):
-        print(f"--- sheets/{i:02d}.png（上传角色图，要 1:1 透明底）---\n{_prompt_sheet(pack, s)}\n")
+        if pack["type"] == "dynamic" and s.get("source") == "gif":
+            print(f"--- gif_raw/{i:02d}.gif（时间线渲染后导入，不生成分镜图）---")
+            continue
+        folder = "static_raw" if pack["type"] == "static" else "sheets"
+        print(f"--- {folder}/{i:02d}.png ---\n{_prompt_sheet(pack, s)}\n")
     for name, (size, _, prompt) in ASSET_PROMPTS.items():
+        if name.startswith("reward_") and not pack.get("reward_enabled", False):
+            continue
         print(f"--- assets_raw/{name}.png（{size}）---\n{prompt}\n")
 
 
@@ -271,6 +307,7 @@ def _fit_png(src, size, dst, limit, keep_alpha):
         if bbox:
             im = im.crop(bbox)
         side = max(im.size)
+        side = max(side + 2, round(side / 0.90))
         square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
         square.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
         im = square.resize(size, Image.LANCZOS)
@@ -283,40 +320,8 @@ def _fit_png(src, size, dst, limit, keep_alpha):
 
 
 def cmd_build(a):
-    p, pack = load_pack(a.pack)
-    sub = p / "submit"
-    gifs = sub / "表情图"
-    gifs.mkdir(parents=True, exist_ok=True)
-    ms = pack.get("frame_ms", 120)
-    bg = pack.get("background", "transparent")
-    rows = []
-    for i, s in enumerate(pack["stickers"], 1):
-        sheet = p / "sheets" / f"{i:02d}.png"
-        if not sheet.exists():
-            print(f"缺 {sheet.name}，先跑 gen 或把图放进 sheets/")
-            continue
-        size, colors, n, border = build_gif(sheet, gifs / f"{i:02d}.gif", ms, bg, s.get("keep_frames"))
-        flag = "  ⚠ 内容压到格子边，重点看这张" if border > 8 else ""
-        print(f"{i:02d} {s['word']}: {size // 1024}KB {n}帧 {colors}色{flag}")
-        rows.append(gifs / f"{i:02d}.gif")
-    raw = p / "assets_raw"
-    specs = [
-        ("cover", (240, 240), "封面图.png", 500, True),
-        ("icon", (50, 50), "聊天面板图标.png", 100, True),
-        ("banner", (750, 400), "详情页横幅.png", 500, False),
-        ("reward_guide", (750, 560), "赞赏引导图.png", 500, False),
-        ("reward_thanks", (750, 750), "赞赏致谢图.png", 500, False),
-    ]
-    for name, size, fn, kb, alpha in specs:
-        if (raw / f"{name}.png").exists():
-            _fit_png(raw / f"{name}.png", size, sub / fn, kb * 1024, alpha)
-    _contact_sheet(rows, pack, p / "预览.png")
-    _preview_html(pack, p)
-    _listing(pack, p)
-    with zipfile.ZipFile(p / "交付给客户.zip", "w", zipfile.ZIP_STORED) as z:
-        for g in rows:
-            z.write(g, f"{pack['stickers'][int(g.stem) - 1]['word']}.gif")
-    print("输出：", sub, "；预览.png / 预览.html / 上架文案.md / 交付给客户.zip")
+    from release_pipeline import build
+    return build(a, sys.modules[__name__])
 
 
 def _contact_sheet(gifs, pack, dst):
@@ -327,15 +332,16 @@ def _contact_sheet(gifs, pack, dst):
     sheet = Image.new("RGB", (cols * GIF_SIZE, rows * GIF_SIZE), "#e9ecef")
     for i, g in enumerate(gifs):
         im = Image.open(g)
-        im.seek(im.n_frames // 2)
+        im.seek(getattr(im, "n_frames", 1) // 2)
         fr = im.convert("RGBA")
         sheet.paste(fr, ((i % cols) * GIF_SIZE, (i // cols) * GIF_SIZE), fr)
     sheet.save(dst)
 
 
 def _preview_html(pack, p):
+    ext = "png" if pack.get("type") == "static" else "gif"
     cells = "".join(
-        f'<figure><img src="submit/表情图/{i:02d}.gif"><figcaption>{s["word"]}</figcaption></figure>'
+        f'<figure><img src="submit/表情图/{i:02d}.{ext}"><figcaption>{s["word"]}</figcaption></figure>'
         for i, s in enumerate(pack["stickers"], 1)
     )
     (p / "预览.html").write_text(
@@ -384,6 +390,11 @@ def _chars(s):
 
 
 def cmd_check(a):
+    from release_pipeline import check
+    return check(a, sys.modules[__name__])
+
+
+def _legacy_check(a):
     p, pack = load_pack(a.pack)
     sub = p / "submit"
     fails, warns = [], []
@@ -420,10 +431,11 @@ def cmd_check(a):
 
     hashes = []
     for i, s in enumerate(stickers, 1):
-        g = sub / "表情图" / f"{i:02d}.gif"
+        static = pack.get("type") == "static"
+        g = sub / "表情图" / f'{i:02d}.{"png" if static else "gif"}'
         tag = f"{i:02d} {s['word']}"
         if not g.exists():
-            F(f"{tag} 缺 GIF")
+            F(f"{tag} 缺 {'PNG' if static else 'GIF'}")
             continue
         im = Image.open(g)
         if im.size != (240, 240):
@@ -431,12 +443,28 @@ def cmd_check(a):
         kb = g.stat().st_size / 1024
         if kb > 500:
             F(f"{tag} 体积 {kb:.0f}KB 超 500KB")
+        if static:
+            if im.format != "PNG":
+                F(f"{tag} 实际格式不是PNG")
+            if getattr(im, "n_frames", 1) != 1:
+                F(f"{tag} 静态专辑混入动画")
+            hashes.append((tag, _dhash(im.convert("RGB"))))
+            continue
+        if im.format != "GIF":
+            F(f"{tag} 实际格式不是GIF")
+            continue
         if getattr(im, "n_frames", 1) < 2:
             F(f"{tag} 不是动图")
             continue
         if im.info.get("loop") != 0:
             F(f"{tag} 没设无限循环")
         n = im.n_frames
+        if s.get("source") == "gif":
+            for frame_index in range(n):
+                im.seek(frame_index)
+                if im.info.get("duration", 0) <= 0:
+                    F(f"{tag} 第 {frame_index + 1} 帧缺少有效时长")
+                    break
         first, mid = _flat_frame(im, 0), _flat_frame(im, n // 2)
         diff = ImageStat.Stat(ImageChops.difference(first, mid).convert("L")).mean[0]
         if diff < 1.0:
@@ -463,10 +491,10 @@ def cmd_check(a):
         _check_img(f, fn, size, kb, alpha, F, W)
     for fn, size in (("赞赏引导图.png", (750, 560)), ("赞赏致谢图.png", (750, 750))):
         f = sub / fn
-        if f.exists():
+        if f.exists() and pack.get("reward_enabled", False):
             _check_img(f, fn, size, 500, False, F, W)
-        elif line:
-            F(f"写了赞赏引导语但缺 {fn}")
+        elif pack.get("reward_enabled", False):
+            F(f"开启赞赏但缺 {fn}")
 
     for x in warns:
         print("WARN", x)
@@ -496,21 +524,38 @@ def _check_img(f, fn, size, kb, alpha, F, W):
 
 # ---------- 入口 ----------
 
+def cmd_plan(a):
+    from release_pipeline import plan
+    return plan(a, sys.modules[__name__])
+
+def cmd_release(a):
+    from release_pipeline import release
+    return release(a, sys.modules[__name__])
+
+def cmd_record(a):
+    from generation_log import append
+    data = json.loads(Path(a.input).read_text(encoding="utf-8-sig"))
+    print(append(Path(a.pack), data))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sp = ap.add_subparsers(dest="cmd", required=True)
-
+    r = sp.add_parser("record", help="追加实际生图记录")
+    r.add_argument("pack")
+    r.add_argument("--input", required=True)
+    r.set_defaults(fn=cmd_record)
     c = sp.add_parser("character", help="照片变卡通角色图")
     c.add_argument("--photo", required=True)
     c.add_argument("--out", required=True)
     c.add_argument("--style", default="cute chibi, two-head-tall, thick clean dark outlines, flat soft colors")
-    c.add_argument("--model", default="gpt-image-2.6-sunburst")
+    c.add_argument("--model", required=True)
     c.add_argument("--quality", default="medium")
     c.set_defaults(fn=cmd_character)
 
     g = sp.add_parser("gen", help="生成精灵图和配套素材，已有的自动跳过")
     g.add_argument("pack")
-    g.add_argument("--model", default="gpt-image-2.6-flare")
+    g.add_argument("--model", required=True)
     g.add_argument("--quality", default="medium")
     g.add_argument("--jobs", type=int, default=4)
     g.add_argument("--redo", help="重抽这几张，如 3,7")
@@ -518,7 +563,7 @@ def main():
     g.add_argument("--dry-run", action="store_true", help="只报数量和预估花费")
     g.set_defaults(fn=cmd_gen)
 
-    for name, fn, h in (("prompts", cmd_prompts, "打印提示词，给没有 API key 的人"), ("build", cmd_build, "切帧、合 GIF、出投稿包"), ("check", cmd_check, "按微信规范检查")):
+    for name, fn, h in (("prompts", cmd_prompts, "按类型打印内置生图提示词"), ("build", cmd_build, "构建静态或动态草稿并检查"), ("check", cmd_check, "按微信规范检查"), ("plan", cmd_plan, "列素材与缺项"), ("release", cmd_release, "检查目视记录后正式打包")):
         s = sp.add_parser(name, help=h)
         s.add_argument("pack")
         s.set_defaults(fn=fn)

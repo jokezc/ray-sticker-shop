@@ -8,8 +8,67 @@
   "frame_ms": 120,
   "background": "transparent",
   "stickers": [
-    {"word": "收到", "caption": "收到", "action": "nods twice and gives a big thumbs up"},
-    {"word": "不想上班", "caption": "不想上班", "action": "bursts into huge cartoon tears, shaking, then calms a little"},
-    {"word": "摸鱼中", "caption": "摸鱼中", "action": "holds up a coffee mug and sips it with eyes closed, relaxed"}
-  ]
+    {
+      "word": "收到",
+      "caption": "收到",
+      "action": "nods twice and gives a big thumbs up",
+      "meaning": "收到",
+      "usage": "填写本张适用的具体聊天情境"
+    },
+    {
+      "word": "不想上班",
+      "caption": "不想上班",
+      "action": "bursts into huge cartoon tears, shaking, then calms a little",
+      "meaning": "不想上班",
+      "usage": "填写本张适用的具体聊天情境"
+    },
+    {
+      "word": "摸鱼中",
+      "caption": "摸鱼中",
+      "action": "holds up a coffee mug and sips it with eyes closed, relaxed",
+      "meaning": "摸鱼中",
+      "usage": "填写本张适用的具体聊天情境"
+    },
+    {
+      "word": "开心",
+      "caption": "",
+      "action": "jumps with arms raised",
+      "meaning": "开心",
+      "usage": "填写本张适用的具体聊天情境"
+    },
+    {
+      "word": "谢谢",
+      "caption": "",
+      "action": "bows with hands together",
+      "meaning": "谢谢",
+      "usage": "填写本张适用的具体聊天情境"
+    },
+    {
+      "word": "困了",
+      "caption": "",
+      "action": "sits and closes eyes",
+      "meaning": "困了",
+      "usage": "填写本张适用的具体聊天情境"
+    },
+    {
+      "word": "加油",
+      "caption": "",
+      "action": "raises one fist",
+      "meaning": "加油",
+      "usage": "填写本张适用的具体聊天情境"
+    },
+    {
+      "word": "抱抱",
+      "caption": "",
+      "action": "opens both arms",
+      "meaning": "抱抱",
+      "usage": "填写本张适用的具体聊天情境"
+    }
+  ],
+  "type": "static",
+  "ip_name": "原创水豚",
+  "ip_version": "1",
+  "guidelines_version": "2026-11-14",
+  "reward_enabled": false,
+  "outline": "none"
 }
